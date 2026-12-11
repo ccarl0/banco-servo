@@ -5,7 +5,7 @@ Prova di servo da modellismo sotto carico: un Arduino Uno muove il servo e legge
 ## Prima volta
 
 1. Scarica `BancoServo.exe` e `BancoServo-sketch.zip` dall'ultima release. Non serve installare Python.
-2. Apri lo sketch con l'IDE di Arduino, installa la libreria **Servo** e caricalo sulla Uno. Si fa una volta sola: tutto quello che cambia si imposta dal programma. I collegamenti sono all'inizio dello sketch.
+2. Apri lo sketch con l'IDE di Arduino, installa la libreria **Servo** e caricalo sulla Uno. Si fa una volta sola: tutto quello che cambia si imposta dal programma. I collegamenti sono all'inizio dello sketch e, disegnati su breadboard, in `docs/collegamenti_breadboard.png`. Per un montaggio definitivo c'è la proto shield da saldare: `docs/shield_millefori.png`.
 3. Chiudi il monitor seriale e avvia `BancoServo.exe`. Windows può avvisare che l'autore è sconosciuto, perché il file non è firmato: *Ulteriori informazioni*, poi *Esegui comunque*.
 
 Senza banco si può provare tutto scegliendo la porta **Simulazione**.
