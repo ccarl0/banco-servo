@@ -1,6 +1,6 @@
 # Banco servo
 
-Prova di servo da modellismo sotto carico: un Arduino Uno muove il servo e legge posizione, corrente, tensione e temperatura; il programma per PC guida la prova, mostra i grafici e salva i dati.
+Prova di servo da modellismo sotto carico: un Arduino Uno muove il servo e legge posizione, corrente e tensione; il programma per PC guida la prova, mostra i grafici e salva i dati.
 
 ## Prima volta
 
@@ -16,16 +16,20 @@ Senza banco si può provare tutto scegliendo la porta **Simulazione**.
 2. Compila i dati e premi **Avvia test**: prima la calibrazione a vuoto, poi una fase per ogni carico.
 3. Tra una fase e l'altra il programma si ferma e dice quale peso appendere. Scrivi il peso vero, gancio e cavo compresi.
 
-La barra spaziatrice ferma la prova. **Per l'emergenza vera si spegne l'alimentatore.** L'Arduino si ferma da solo se il servo scalda troppo, se non raggiunge la posizione, se un sensore di posizione o temperatura si guasta durante una fase o se il PC smette di rispondere.
+La barra spaziatrice ferma la prova. **Per l'emergenza vera si spegne l'alimentatore.** L'Arduino si ferma da solo se il servo non raggiunge la posizione, se il sensore di posizione si guasta durante una fase o se il PC smette di rispondere.
+
+La prova parte anche con dei sensori staccati: il diario dice quali mancano e nei file restano vuote le loro colonne. Senza AS5600 gli angoli sono stimati (gradi per µs nelle impostazioni) e manca l'arresto per posizione non raggiunta.
 
 ## Dati
 
 In `Documenti\Banco servo` (si cambia nelle impostazioni):
 
 - **un CSV per fase**, con tutte le righe e le impostazioni usate. In Python: `pandas.read_csv(file, comment="#")`
-- **`riepilogo.csv`**, una riga per fase, da aprire con Excel italiano: velocità (tempo tra -30° e +30°), errore di centramento arrivando da sotto e da sopra, corrente media e massima, aumento di temperatura.
+- **`riepilogo.csv`**, una riga per fase, da aprire con Excel italiano: velocità (tempo tra -30° e +30°), errore di centramento arrivando da sotto e da sopra, corrente media e massima, tensione minima.
 
-`flag` è la somma di: 1 AS5600, 2 INA219, 4 corrente fuori scala, 8 termocoppia, 16 magnete.
+`flag` è la somma di: 1 AS5600, 2 INA219, 4 corrente fuori scala, 8 magnete.
+
+La temperatura non si misura: niente termocoppia né MAX31855. I pin D10, D12 e D13 restano liberi.
 
 ## Sviluppo
 

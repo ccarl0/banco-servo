@@ -13,11 +13,11 @@ PARAMETRI = [
     ("righe_s",     "Righe al secondo (massimo 200)",                         200),
     ("raggio_mm",   "Raggio del mozzo (mm)",                                  20.0),
     ("shunt_ohm",   "Shunt dell'INA219 (ohm): 0,1 = max 3,2 A",               0.1),
-    ("t_max",       "Arresto per temperatura (°C)",                           80.0),
     ("err_max",     "Arresto se il servo manca la posizione di (gradi)",      10.0),
     ("err_passi",   "...per quante volte in una fase",                        5),
     ("us_cal",      "Spostamento nella calibrazione (µs)",                    150),
     ("verso",       "Verso del sensore: -1 o 1 (cambiare se il peso va al contrario)", -1),
+    ("gradi_us",    "Senza sensore di posizione: gradi per µs del servo",    0.09),
 ]
 
 INIZIALI = {
@@ -54,7 +54,8 @@ def carica(file=None):
         salvate = json.loads(Path(file or percorso()).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return imp
-    parametri = {**imp["parametri"], **salvate.get("parametri", {})}
+    vecchi = salvate.get("parametri", {})      # le chiavi tolte nel tempo (es. t_max) si ignorano
+    parametri = {k: vecchi.get(k, v) for k, v in imp["parametri"].items()}
     imp.update(salvate)
     imp["parametri"] = parametri
     return imp
@@ -84,8 +85,8 @@ def valida(imp):
     """Solleva ValueError con un messaggio leggibile se qualcosa non torna."""
     p = imp["parametri"]
     limiti = {"fase_min": (0.02, 60), "passo_s": (0.2, 60), "basso": (-90, 90), "righe_s": (1, 200),
-              "raggio_mm": (1, 500), "shunt_ohm": (0.0001, 10), "t_max": (0, 300), "err_max": (1, 180),
-              "err_passi": (1, 30000), "us_cal": (20, 400), "verso": (-1, 1)}
+              "raggio_mm": (1, 500), "shunt_ohm": (0.0001, 10), "err_max": (1, 180),
+              "err_passi": (1, 30000), "us_cal": (20, 400), "verso": (-1, 1), "gradi_us": (0.03, 0.25)}
     for chiave, testo, _ in PARAMETRI:
         if chiave == "ciclo":
             try:
@@ -139,9 +140,9 @@ def comandi(imp, servo):
         "us_centro": servo["us_centro"], "us_min": servo["us_min"], "us_max": servo["us_max"],
         "us_cal": p["us_cal"], "verso": p["verso"],
         "passo_ms": p["passo_s"] * 1000, "fase_ms": p["fase_min"] * 60000,
-        "campione_us": 1e6 / p["righe_s"], "t_max": p["t_max"] * 100,
+        "campione_us": 1e6 / p["righe_s"],
         "err_max": p["err_max"] * 100, "err_passi": p["err_passi"], "basso": p["basso"],
-        "wd_ms": WD_MS,
+        "wd_ms": WD_MS, "gpu_stima": p["gradi_us"] * 10000,
     }
     righe = [f"SET {k} {round(float(v))}" for k, v in valori.items()]
     return righe + ["CICLO " + " ".join(str(int(a)) for a in p["ciclo"].split())]

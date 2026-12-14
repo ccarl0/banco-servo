@@ -1,7 +1,7 @@
 // Compila il vero BancoServo.ino per il PC, con sensori e servo finti.
 // Serve ai test: parla su stdin/stdout invece che sulla porta USB.
 // Variabili d'ambiente per simulare guasti (secondi dall'avvio): GUASTO_POS,
-// GUASTO_TC, SERVO_BLOCCATO, CALDO.
+// SERVO_BLOCCATO, SENZA_SENSORI (nessun modulo collegato).
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -22,8 +22,6 @@ class __FlashStringHelper;
 #define OUTPUT 1
 #define HIGH 1
 #define LOW 0
-#define MSBFIRST 1
-#define SPI_MODE0 0
 #define constrain(x, a, b) ((x) < (a) ? (a) : ((x) > (b) ? (b) : (x)))
 
 static double adesso() {
@@ -68,7 +66,7 @@ struct Wire_ {
   void setClock(long) {}
   void beginTransmission(uint8_t a) { ind = a; }
   void write(const uint8_t* d, uint8_t) { reg = d[0]; }
-  int endTransmission() { return ind == 0x36 && guasto("GUASTO_POS") ? 2 : 0; }
+  int endTransmission() { return guasto("SENZA_SENSORI") || (ind == 0x36 && guasto("GUASTO_POS")) ? 2 : 0; }
   uint8_t requestFrom(uint8_t a, uint8_t quanti) {
     mondo.avanza();
     uint16_t v = 0;
@@ -86,19 +84,6 @@ struct Wire_ {
   }
   uint8_t read() { return b[i++]; }
 } Wire;
-
-struct SPISettings { SPISettings(long, int, int) {} };
-struct SPI_ {
-  int i = 0;
-  void begin() {}
-  void beginTransaction(SPISettings) { i = 0; }
-  void endTransaction() {}
-  uint8_t transfer(int) {
-    uint32_t v = (uint32_t)((guasto("CALDO") ? 90 : 25) * 4) << 18;
-    if (guasto("GUASTO_TC")) v = 0x00010001;
-    return (uint8_t)(v >> (24 - 8 * i++));
-  }
-} SPI;
 
 struct Serial_ {
   static constexpr int N = 4096;

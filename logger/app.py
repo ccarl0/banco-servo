@@ -1,8 +1,11 @@
 import ctypes
 import json
 import os
+import sys
+import threading
 import time
 import tkinter as tk
+import traceback
 from collections import deque
 from pathlib import Path
 from tkinter import messagebox, ttk
@@ -10,7 +13,7 @@ from tkinter import messagebox, ttk
 from . import VERSIONE
 from . import impostazioni as I
 from .banco import Banco, Seriale
-from .dati import Registro, aggiungi_riepilogo, controlla, formatta
+from .dati import Registro, aggiungi_riepilogo, controlla, formatta, mancanti
 from .finestra_impostazioni import FinestraImpostazioni
 from .grafico import Grafico
 from .simulatore import Simulatore
@@ -24,6 +27,20 @@ def porte():
     # prima le porte con un chip usato dalle schede Arduino
     trovate = sorted(list_ports.comports(), key=lambda p: p.vid not in (0x2341, 0x2A03, 0x1A86, 0x0403))
     return [f"{p.device} - {p.description}" for p in trovate] + [SIMULAZIONE]
+
+
+def file_errori():
+    return I.percorso().parent / "errori.log"
+
+
+def registra_errore(testo):
+    """Scrive il dettaglio di un errore imprevisto: con l'exe non c'e' una console dove leggerlo."""
+    try:
+        file_errori().parent.mkdir(parents=True, exist_ok=True)
+        with open(file_errori(), "a", encoding="utf-8") as f:
+            f.write(f"---- {time.strftime('%Y-%m-%d %H:%M:%S')} versione {VERSIONE}\n{testo}\n")
+    except OSError:
+        pass
 
 
 def tieni_sveglio(si):
@@ -49,6 +66,7 @@ class App(tk.Tk):
         self.in_attesa = []                  # righe di riepilogo non ancora scritte
         self.ultimo_tentativo = 0.0
         self.ultimo_dato = 0.0
+        self.errori_visti = set()
         s = ttk.Style(self)
         s.configure("Avanti.TButton", font=("Segoe UI", 12, "bold"), padding=8)
         s.configure("Treeview", rowheight=int(20 * k))
@@ -138,7 +156,7 @@ class App(tk.Tk):
         colonne = [("servo", "Servo", 120), ("esemplare", "N.", 30), ("fase", "Fase", 38), ("carico_g", "Carico g", 60),
                    ("salita_s_60gradi", "Salita s/60°", 76), ("discesa_s_60gradi", "Discesa s/60°", 84),
                    ("centro_da_sotto_gradi", "Centro ↑ °", 66), ("centro_da_sopra_gradi", "Centro ↓ °", 66),
-                   ("I_media_mA", "I media", 55), ("I_max_mA", "I max", 50), ("aumento_T_C", "ΔT °C", 48),
+                   ("I_media_mA", "I media", 55), ("I_max_mA", "I max", 50),
                    ("esito", "Esito", 100)]
         self.tab = ttk.Treeview(dx, columns=[c[0] for c in colonne], show="headings", height=4, takefocus=0)
         for chiave, testo, larghezza in colonne:
@@ -152,7 +170,6 @@ class App(tk.Tk):
             "pos": Grafico(dx, "Posizione", "°", "#1565c0", 20, "pos", "tratteggio = comando", con_comando=True, k=k),
             "i": Grafico(dx, "Corrente", "mA", "#c2570c", 20, "i", decimali=0, k=k),
             "v": Grafico(dx, "Tensione", "V", "#2e7d32", 20, "v", decimali=2, k=k),
-            "temp": Grafico(dx, "Temperatura", "°C", "#8e24aa", 600, "temp", k=k),
         }
         for g in self.grafici.values():
             g.pack(fill="both", expand=True, pady=(0, 8))
@@ -274,7 +291,11 @@ class App(tk.Tk):
         if not (self.v["esemplare"].get().strip().isdigit() and 0 < (self._nominale() or 0) < 100):
             messagebox.showwarning("Dati della prova", "Servono il numero dell'esemplare e la tensione dell'alimentatore.")
             return
-        guai = self._guai()
+        manca = mancanti([c for _, c in self.recenti])
+        if manca:
+            self._scrivi("Test senza: " + ", ".join(manca))
+        # i sensori mancanti si vedono gia' nei grafici: si chiede solo per il resto
+        guai = {c: t for c, t in self._guai().items() if not any(c in canali for canali in manca.values())}
         if guai and not messagebox.askyesno("Sensori", "Qualcosa non torna:\n\n" + "\n".join(
                 f"• {self.grafici[c].titolo}: {t}" for c, t in guai.items()) + "\n\nContinuare lo stesso?"):
             return
@@ -302,6 +323,7 @@ class App(tk.Tk):
             return
         scheda = {c: v.get().strip() for c, v in self.v.items()}
         scheda["tensione_V"] = self._nominale()
+        scheda["sensori_mancanti"] = ", ".join(mancanti([c for _, c in self.recenti])) or "nessuno"
         testo = json.dumps({**self.imp["parametri"], "servo": self._servo(), "programma": VERSIONE}, ensure_ascii=False)
         try:
             r = Registro(self._cartella(), scheda, self.fase, peso, I.numero(self.imp["parametri"]["raggio_mm"]), testo)
@@ -327,8 +349,10 @@ class App(tk.Tk):
         if tipo == "pronto":
             self._scrivi("Arduino collegato")
             self._cambia(PRONTO)
+            self.after(1500, self._controlla_sensori, self.banco)   # prima serve un secondo di dati
         elif tipo == "calibrato":
-            self._scrivi(f"Calibrato: {x[0]:.4f} gradi/µs".replace(".", ","))
+            stima = " (stimato: manca il sensore di posizione)" if x[1] else ""
+            self._scrivi(f"Calibrato: {x[0]:.4f} gradi/µs{stima}".replace(".", ","))
             if self.stato == CALIBRA:
                 self._cambia(CARICO)
         elif tipo == "avviata":
@@ -373,6 +397,26 @@ class App(tk.Tk):
             messagebox.showerror("Collegamento perso", x[0] + (
                 "\n\nSPEGNI SUBITO L'ALIMENTATORE e togli il peso." if in_prova else ""))
 
+    def _controlla_sensori(self, banco):
+        """Dopo il collegamento: scrive nel diario quali sensori mancano, senza fermare niente."""
+        if banco is not self.banco or self.stato != PRONTO or not self.recenti:
+            return
+        manca = mancanti([c for _, c in self.recenti])
+        self._scrivi("Sensori che non rispondono: " + ", ".join(manca) if manca else "Sensori a posto")
+
+    def report_callback_exception(self, tipo, valore, tb):
+        """Un errore imprevisto non deve chiudere il programma: lo annota e si va avanti."""
+        chiave = f"{tipo.__name__}: {valore}"
+        if chiave in self.errori_visti:          # per esempio ripetuto a ogni aggiornamento dei grafici
+            return
+        self.errori_visti.add(chiave)
+        registra_errore("".join(traceback.format_exception(tipo, valore, tb)))
+        try:
+            self._scrivi(f"Errore interno: {chiave}")
+        except Exception:
+            pass
+        messagebox.showerror("Errore interno", f"{chiave}\n\nIl programma continua. Dettagli in:\n{file_errori()}")
+
     def _scrivi_riepilogo(self):
         self.ultimo_tentativo = time.monotonic()
         while self.in_attesa:
@@ -390,7 +434,7 @@ class App(tk.Tk):
             return None
 
     def _guai(self):
-        return controlla([c for _, c in self.recenti], I.numero(self.imp["parametri"]["t_max"]), self._nominale())
+        return controlla([c for _, c in self.recenti], self._nominale())
 
     # ------------------------------------------------------------ ciclo della finestra
     def _tick(self):
@@ -465,4 +509,11 @@ def main():
             ctypes.windll.shcore.SetProcessDpiAwareness(1)
         except OSError:
             pass
-    App().mainloop()
+    threading.excepthook = lambda a: registra_errore(
+        f"thread {a.thread.name if a.thread else ''}\n" + "".join(traceback.format_exception(a.exc_value)))
+    try:
+        App().mainloop()
+    except Exception as e:
+        registra_errore(traceback.format_exc())
+        messagebox.showerror("Banco servo", f"Il programma si e' fermato: {e}\n\nDettagli in:\n{file_errori()}")
+        sys.exit(1)

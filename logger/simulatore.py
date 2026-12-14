@@ -1,4 +1,4 @@
-"""Arduino finto, per provare il programma senza banco. Parla il protocollo 1 di BancoServo.ino."""
+"""Arduino finto, per provare il programma senza banco. Parla il protocollo 3 di BancoServo.ino."""
 import random
 import time
 
@@ -9,15 +9,14 @@ class Simulatore:
 
     def __init__(self):
         self.t0 = time.monotonic()
-        self.par = {"passo_ms": 1000, "fase_ms": 300000, "campione_us": 5000, "basso": -45, "t_max": 8000}
+        self.par = {"passo_ms": 1000, "fase_ms": 300000, "campione_us": 5000, "basso": -45}
         self.ciclo = [45, -45, 0, -45, 45, 0]
-        self.out = bytearray(b"#ID BANCO-SERVO 1 AVVIO\n")
+        self.out = bytearray(b"#ID BANCO-SERVO 3 AVVIO\n")
         self.resto = b""
         self.dopo = []                    # (istante, funzione): azioni che richiedono tempo
         self.fase = self.seq = self.contatore = 0
         self.attivo = self.calibrato = False
         self.cmd = self.pos = 0.0
-        self.temp = 24.0
         self.ultimo = self.prossimo = self._ora()
         self.inizio = 0.0
 
@@ -42,7 +41,7 @@ class Simulatore:
         if not c or c[0] == "PING":
             return
         if c[0] == "ID":
-            self._di("#ID BANCO-SERVO 1")
+            self._di("#ID BANCO-SERVO 3")
         elif c[0] == "STOP":
             self.dopo.clear()
             self._arresto("richiesto dal PC")
@@ -115,7 +114,6 @@ class Simulatore:
         ampere = 0.0
         if self.attivo:
             ampere = 0.14 + 0.08 * self.fase + (0.9 if abs(mosso) > 0.05 else 0)
-        self.temp += dt * (ampere * 0.15 - (self.temp - 24) * 0.004)
         ampere += random.gauss(0, 0.004)
         volt = 7.4 - 0.12 * ampere + random.gauss(0, 0.004)
         pos = self.pos - 0.3 * self.fase + random.gauss(0, 0.04)
@@ -123,11 +121,9 @@ class Simulatore:
         t_us = round((ora - self.inizio if self.fase else ora) * 1e6)
         corpo = (f"D,{self.seq},{t_us},{self.fase},{passo},"
                  f"{round(self.cmd * 100) if self.attivo else 'nan'},{round(pos * 100)},"
-                 f"{round(ampere * 10000)},{round(volt * 1000)},{round(self.temp * 4) * 25},0")
+                 f"{round(ampere * 10000)},{round(volt * 1000)},0")
         self.seq = (self.seq + 1) % 65536
         x = 0
         for b in corpo.encode():
             x ^= b
         self._di(f"{corpo}*{x:02X}")
-        if self.attivo and self.temp * 100 >= self.par["t_max"]:
-            self._arresto("temperatura massima")

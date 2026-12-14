@@ -8,7 +8,7 @@ from pathlib import Path
 from statistics import mean, median
 from typing import NamedTuple, Optional
 
-F_POS, F_INA, F_SAT, F_TC, F_MAG = 1, 2, 4, 8, 16
+F_POS, F_INA, F_SAT, F_MAG = 1, 2, 4, 8
 
 
 class Campione(NamedTuple):
@@ -20,7 +20,6 @@ class Campione(NamedTuple):
     pos: Optional[float]      # gradi
     i: Optional[float]        # mA
     v: Optional[float]        # V
-    temp: Optional[float]     # °C
     flag: int
 
 
@@ -36,17 +35,30 @@ def leggi_riga(riga, shunt_ohm):
         if x != int(somma, 16):
             return None
         _, seq, t, fase, passo, *mis, flag = corpo.split(",")
-        cmd, pos, sh, mv, temp = (None if m == "nan" else int(m) for m in mis)
+        cmd, pos, sh, mv = (None if m == "nan" else int(m) for m in mis)
         return Campione(
             int(seq), int(t) / 1e6, int(fase), int(passo),
             None if cmd is None else cmd / 100, None if pos is None else pos / 100,
-            None if sh is None else sh * 0.01 / shunt_ohm, None if mv is None else mv / 1000,
-            None if temp is None else temp / 100, int(flag))
+            None if sh is None else sh * 0.01 / shunt_ohm, None if mv is None else mv / 1000, int(flag))
     except ValueError:
         return None
 
 
-def controlla(camp, t_max, v_nominale=None):
+SENSORI = [(F_POS, "posizione (AS5600)", ("pos",)), (F_MAG, "magnete dell'AS5600", ("pos",)),
+           (F_INA, "corrente e tensione (INA219)", ("i", "v"))]
+
+
+def mancanti(camp):
+    """{sensore: grafici che riguarda} per i sensori che nell'ultimo secondo non hanno risposto."""
+    flag = 0
+    for c in camp:
+        flag |= c.flag
+    if flag & F_POS:
+        flag &= ~F_MAG            # senza AS5600 non si legge nemmeno il magnete
+    return {nome: canali for f, nome, canali in SENSORI if flag & f}
+
+
+def controlla(camp, v_nominale=None):
     """Guarda l'ultimo secondo di dati: {canale: problema} per quello che non torna."""
     guai = {}
     if not camp:
@@ -56,7 +68,6 @@ def controlla(camp, t_max, v_nominale=None):
         flag |= c.flag
     i = [c.i for c in camp if c.i is not None]
     v = [c.v for c in camp if c.v is not None]
-    t = [c.temp for c in camp if c.temp is not None]
 
     if flag & F_POS:
         guai["pos"] = "AS5600 scollegato"
@@ -75,14 +86,6 @@ def controlla(camp, t_max, v_nominale=None):
         elif v and v_nominale and abs(mean(v) - v_nominale) > 0.1 * v_nominale:
             guai["v"] = f"diversa dai {v_nominale:g} V dichiarati"
 
-    if flag & F_TC:
-        guai["temp"] = "termocoppia scollegata o guasta"
-    elif t and min(t) < 0:
-        guai["temp"] = "temperatura negativa: fili della termocoppia scambiati?"
-    elif t and max(t) - min(t) > 10:
-        guai["temp"] = "salti improbabili: contatto incerto?"
-    elif t and max(t) >= t_max - 10:
-        guai["temp"] = f"vicina all'arresto ({t_max:g} °C)"
     return guai
 
 
@@ -96,7 +99,7 @@ class Analisi:
         self.ultimo_t = 0.0
         self.salita, self.discesa, self.da_sotto, self.da_sopra = [], [], [], []
         self.somma_i = self.n_i = 0
-        self.i_max = self.v_min = self.t_iniz = self.t_max = None
+        self.i_max = self.v_min = None
         self._passo = []
         self._prima = 0.0
 
@@ -110,9 +113,6 @@ class Analisi:
             self.i_max = c.i if self.i_max is None else max(self.i_max, c.i)
         if c.v is not None:
             self.v_min = c.v if self.v_min is None else min(self.v_min, c.v)
-        if c.temp is not None:
-            self.t_iniz = c.temp if self.t_iniz is None else self.t_iniz
-            self.t_max = c.temp if self.t_max is None else max(self.t_max, c.temp)
         if self._passo and c.passo != self._passo[-1].passo:
             self._chiudi_passo()
         self._passo.append(c)
@@ -155,15 +155,14 @@ class Analisi:
             "salita_s_60gradi": med(self.salita), "discesa_s_60gradi": med(self.discesa),
             "centro_da_sotto_gradi": med_c(self.da_sotto), "centro_da_sopra_gradi": med_c(self.da_sopra),
             "I_media_mA": self.somma_i / self.n_i if self.n_i else None, "I_max_mA": self.i_max,
-            "V_min": self.v_min, "T_iniziale_C": self.t_iniz, "T_max_C": self.t_max,
-            "aumento_T_C": None if self.t_max is None else self.t_max - self.t_iniz,
+            "V_min": self.v_min,
             "righe": self.righe, "righe_con_errori": self.con_errori,
         }
 
 
 DECIMALI = {"salita_s_60gradi": 3, "discesa_s_60gradi": 3, "centro_da_sotto_gradi": 2,
             "centro_da_sopra_gradi": 2, "I_media_mA": 0, "I_max_mA": 0, "V_min": 2,
-            "T_iniziale_C": 1, "T_max_C": 1, "aumento_T_C": 1, "durata_s": 1, "coppia_kgcm": 2}
+            "durata_s": 1, "coppia_kgcm": 2}
 
 
 def formatta(chiave, valore):
@@ -178,7 +177,7 @@ def formatta(chiave, valore):
 
 class Registro:
     """Un file CSV per fase, scritto mentre i dati arrivano."""
-    COLONNE = "t_s,fase,carico_g,passo,cmd_gradi,pos_gradi,I_mA,V,T_C,flag"
+    COLONNE = "t_s,fase,carico_g,passo,cmd_gradi,pos_gradi,I_mA,V,flag"
 
     def __init__(self, cartella, scheda, fase, carico_g, raggio_mm, impostazioni_testo=""):
         self.scheda, self.fase, self.carico = dict(scheda), fase, carico_g
@@ -204,7 +203,7 @@ class Registro:
     def scrivi(self, c):
         n = lambda v, d: "nan" if v is None else f"{v:.{d}f}"
         self._f.write(f"{c.t:.6f},{c.fase},{self.carico:g},{c.passo},{n(c.cmd, 2)},{n(c.pos, 2)},"
-                      f"{n(c.i, 1)},{n(c.v, 3)},{n(c.temp, 2)},{c.flag}\n")
+                      f"{n(c.i, 1)},{n(c.v, 3)},{c.flag}\n")
         self.analisi.aggiungi(c)
         if time.monotonic() - self._salvato > 1:
             self._salvato = time.monotonic()

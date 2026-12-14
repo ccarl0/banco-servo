@@ -2,7 +2,7 @@
  * BancoServo.ino  (Arduino Uno / Nano, ATmega328P)
  * ------------------------------------------------------------
  * Muove il servo in prova e legge posizione (AS5600), corrente e tensione
- * (INA219 con shunt) e temperatura (MAX31855 + termocoppia K).
+ * (INA219 con shunt).
  *
  * Questo sketch si carica UNA VOLTA SOLA: tutto quello che cambia da una prova
  * all'altra (carichi, durata, ciclo, limiti, shunt...) sta nel programma per
@@ -10,8 +10,6 @@
  *
  * COLLEGAMENTI
  *   D9        segnale servo
- *   D10       CS  del MAX31855
- *   D12, D13  SO e SCK del MAX31855
  *   A4, A5    SDA e SCL di AS5600 (0x36) e INA219 (0x40)
  *   5V, GND   alimentazione dei moduli; DIR dell'AS5600 a GND
  *   Alimentatore + -> VIN+ INA219, VIN- -> + servo
@@ -19,13 +17,18 @@
  *   NON collegare il + dell'alimentatore ad Arduino.
  *   AS5600: controllare che il modulo accetti 5 V prima di collegarlo.
  *
+ * SENSORI MANCANTI
+ *   La prova parte lo stesso. Senza AS5600 (o senza magnete) gli angoli sono
+ *   stimati da gpu_stima e non c'e' l'arresto per posizione non raggiunta.
+ *   Un sensore che c'era e si stacca durante la fase ferma la prova.
+ *
  * ATTENZIONE
  *   - Aprire la porta seriale riavvia l'Arduino: farlo senza carico.
  *   - Senza segnale il peso puo' scendere; alcuni servo digitali invece
  *     continuano a spingere. Dopo un arresto spegnere l'alimentatore.
  *   - Tenere un appoggio morbido sotto i pesi.
  *
- * PROTOCOLLO 1: 250000 baud, righe di testo chiuse da \n
+ * PROTOCOLLO 3: 250000 baud, righe di testo chiuse da \n
  *   PC -> Arduino
  *     ID                  chi sei
  *     SET nome valore     cambia un parametro (elenco in PAR), a servo fermo
@@ -36,10 +39,10 @@
  *     STOP                abbassa il peso e toglie il segnale al servo
  *     PING                "il PC c'e'": vedi wd_ms
  *   Arduino -> PC
- *     #ID BANCO-SERVO 1 (piu' AVVIO dopo un riavvio) | #OK ... | #ERR testo | #PAR nome valore
- *     #CAL gradi_per_us_x1000000 zero_grezzo
+ *     #ID BANCO-SERVO 3 (piu' AVVIO dopo un riavvio) | #OK ... | #ERR testo | #PAR nome valore
+ *     #CAL gradi_per_us_x1000000 zero_grezzo   (zero "nan": senza AS5600, gradi stimati)
  *     #START n | #END n | #STOP motivo
- *     D,seq,t_us,fase,passo,cmd,pos,shunt,mV,temp,flag*HH
+ *     D,seq,t_us,fase,passo,cmd,pos,shunt,mV,flag*HH
  *   Righe D: ogni campione_us durante una fase, ogni 50 ms altrimenti (fase 0).
  *     seq     contatore 0-65535, per accorgersi delle righe perse
  *     t_us    tempo dall'inizio della fase (fase 0: dall'accensione)
@@ -48,24 +51,21 @@
  *             peso sale. Prima della calibrazione pos e' l'angolo grezzo.
  *     shunt   tensione sullo shunt, unita' da 10 uV
  *     mV      tensione al servo
- *     temp    centesimi di grado C
  *     flag    somma di: 1 AS5600, 2 INA219, 4 corrente fuori scala,
- *             8 termocoppia, 16 magnete assente o a distanza sbagliata
+ *             8 magnete assente o a distanza sbagliata
  *     HH      XOR in esadecimale dei caratteri prima di *
  *   Un valore non leggibile e' "nan".
  */
 
 #include <Servo.h>   // IDE: Gestore librerie -> "Servo" di Arduino
-#include <SPI.h>
 #include <Wire.h>
 
 const uint8_t PIN_SERVO = 9;
-const uint8_t PIN_TC_CS = 10;
 
 // ------------------------------------------------------------ parametri
 // I valori qui sono solo quelli di partenza: il PC li riscrive a ogni prova.
 enum { US_CENTRO, US_MIN, US_MAX, US_CAL, VERSO, PASSO_MS, FASE_MS, CAMPIONE_US,
-       T_MAX, ERR_MAX, ERR_PASSI, BASSO, WD_MS, N_PAR };
+       ERR_MAX, ERR_PASSI, BASSO, WD_MS, GPU_STIMA, N_PAR };
 struct Par { char nome[12]; long iniziale, minimo, massimo; };
 const Par PAR[N_PAR] PROGMEM = {
   { "us_centro",     1500,   500,    2500 },  // impulso al centro
@@ -76,11 +76,11 @@ const Par PAR[N_PAR] PROGMEM = {
   { "passo_ms",      1000,   200,   60000 },  // durata di ogni passo del ciclo
   { "fase_ms",     300000,  1000, 3600000 },  // durata di una fase
   { "campione_us",   5000,  5000, 1000000 },  // 5000 = 200 righe al secondo
-  { "t_max",         8000,     0,   30000 },  // arresto, centesimi di grado C
   { "err_max",       1000,   100,   18000 },  // errore a fine passo, centesimi di grado...
   { "err_passi",        5,     1,   30000 },  // ...e quante volte per fase prima dell'arresto
   { "basso",          -45,   -90,      90 },  // angolo con il peso in basso, gradi
   { "wd_ms",            0,     0,   60000 },  // arresto se manca PING da tanto; 0 = mai
+  { "gpu_stima",      900,   300,    2500 },  // senza AS5600: gradi per us del servo x 10000
 };
 long par[N_PAR];
 
@@ -89,27 +89,28 @@ int8_t  ciclo[MAX_PASSI] = { 45, -45, 0, -45, 45, 0 };
 uint8_t nPassi = 6;
 
 const uint32_t RIPOSO_US   = 50000;
-const uint16_t TEMP_MS     = 250;
-const uint8_t  ERR_LETTURE = 20;    // letture fallite di fila (posizione o temperatura)
+const uint16_t MAG_MS      = 250;  // ogni quanto si controlla il magnete
+const uint8_t  ERR_LETTURE = 20;    // letture di posizione fallite di fila
 
 // ------------------------------------------------------------ stato
 const uint8_t AS5600 = 0x36, INA219 = 0x40;
-enum { F_POS = 1, F_INA = 2, F_SAT = 4, F_TC = 8, F_MAG = 16 };
+enum { F_POS = 1, F_INA = 2, F_SAT = 4, F_MAG = 8 };
 
 Servo    servo;
 bool     calibrato = false;
+bool     conPos = false;            // AS5600 e magnete presenti alla calibrazione
 uint16_t zeroRaw = 0;
 float    gradiPerUs = 0;            // con segno: positivo se +us fa salire il peso
 int      cmdGradi = 0;
 
 uint8_t  fase = 0;                  // 0 = a riposo
-uint8_t  passo = 0, errLetture = 0, errTemp = 0;
+uint8_t  passo = 0, errLetture = 0;
 uint16_t contatore = 0, seq = 0;
 int      errPassi = 0;
-uint32_t inizioUs = 0, prossimoUs = 0, ultimaTemp = 0, ultimoPing = 0;
+uint32_t inizioUs = 0, prossimoUs = 0, ultimoMag = 0, ultimoPing = 0;
 
-int      posC = 0, tempC = 0, shunt = 0, mV = 0;
-uint8_t  flagVeloci = 0, flagLenti = 0;
+int      posC = 0, shunt = 0, mV = 0;
+uint8_t  flagVeloci = 0, flagMag = 0;
 
 char     riga[96];                  // comando in arrivo
 uint8_t  nRiga = 0;
@@ -176,24 +177,10 @@ void leggiVeloci() {
   }
 }
 
-void leggiLenti() {
-  flagLenti = 0;
-  uint32_t v = 0;
-  SPI.beginTransaction(SPISettings(1000000, MSBFIRST, SPI_MODE0));
-  digitalWrite(PIN_TC_CS, LOW);
-  for (uint8_t i = 0; i < 4; i++) v = (v << 8) | SPI.transfer(0);
-  digitalWrite(PIN_TC_CS, HIGH);
-  SPI.endTransaction();
-  // bit 16 = guasto; bit 17 e 3 sempre 0; tutti 0 = modulo scollegato
-  if (v == 0 || (v & 0x00030008UL)) {
-    flagLenti |= F_TC;
-    if (errTemp < 255) errTemp++;
-  } else {
-    tempC = (int)((int32_t)v >> 18) * 25;         // 0.25 C per unita'
-    errTemp = 0;
-  }
+void leggiMagnete() {
+  flagMag = 0;
   uint8_t st;
-  if (!i2cLeggi(AS5600, 0x0B, &st, 1) || (st & 0x38) != 0x20) flagLenti |= F_MAG;
+  if (!i2cLeggi(AS5600, 0x0B, &st, 1) || (st & 0x38) != 0x20) flagMag |= F_MAG;
 }
 
 // ------------------------------------------------------------ invio dati
@@ -208,7 +195,7 @@ void campo(long v, bool errore) {
 }
 
 void inviaDati(uint32_t t) {
-  uint8_t fl = flagVeloci | flagLenti;
+  uint8_t fl = flagVeloci | flagMag;
   out[0] = 'D';
   nOut = 1;
   campo(seq++, false);
@@ -218,10 +205,9 @@ void inviaDati(uint32_t t) {
   campo(fase, false);
   campo(fase ? passo + 1 : 0, false);
   campo(cmdGradi * 100L, !servo.attached());
-  campo(posC, fl & F_POS);
+  campo(posC, (fl & F_POS) || (calibrato && !conPos));
   campo(shunt, fl & F_INA);
   campo(mV, fl & F_INA);
-  campo(tempC, fl & F_TC);
   campo(fl, false);
   uint8_t x = 0;
   for (uint8_t i = 0; i < nOut; i++) x ^= out[i];
@@ -314,9 +300,10 @@ void calibra() {
     errore(F("parametri non coerenti: verso, us_centro, us_min, us_max, us_cal"));
     return;
   }
-  if (!configuraSensori()) { errore(F("AS5600 o INA219 non trovato")); return; }
-  leggiLenti();
-  if (flagLenti & F_MAG) { errore(F("magnete assente o a distanza sbagliata")); return; }
+  configuraSensori();               // un modulo che manca non ferma la prova
+  leggiMagnete();
+  uint16_t r;
+  conPos = leggiRaw(r) && !(flagMag & F_MAG);
 
   cmdGradi = 0;
   servo.writeMicroseconds(par[US_CENTRO]);
@@ -324,18 +311,22 @@ void calibra() {
 
   const int us[3] = { (int)(par[US_CENTRO] + par[US_CAL]), (int)(par[US_CENTRO] - par[US_CAL]),
                       (int)par[US_CENTRO] };
-  uint16_t m[3];
+  uint16_t m[3] = { 0, 0, 0 };
   for (uint8_t i = 0; i < 3; i++) {
     servo.writeMicroseconds(us[i]);
     if (!attesa(1000)) { arresto(F("richiesto dal PC")); return; }
-    if (!mediaRaw(m[i])) { servo.detach(); errore(F("posizione non leggibile")); return; }
+    if (conPos && !mediaRaw(m[i])) { servo.detach(); errore(F("posizione non leggibile")); return; }
   }
-  // servo comuni: circa 0.09 gradi/us; fuori da 0.04-0.25 c'e' un problema
-  gradiPerUs = par[VERSO] * diffRaw(m[0], m[1]) * (360.0f / 4096.0f) / (2.0f * par[US_CAL]);
-  if (fabs(gradiPerUs) < 0.04f || fabs(gradiPerUs) > 0.25f) {
-    servo.detach();
-    errore(F("il servo non si muove come previsto: alimentatore acceso? mozzo e magnete fissati?"));
-    return;
+  if (conPos) {
+    // servo comuni: circa 0.09 gradi/us; fuori da 0.04-0.25 c'e' un problema
+    gradiPerUs = par[VERSO] * diffRaw(m[0], m[1]) * (360.0f / 4096.0f) / (2.0f * par[US_CAL]);
+    if (fabs(gradiPerUs) < 0.04f || fabs(gradiPerUs) > 0.25f) {
+      servo.detach();
+      errore(F("il servo non si muove come previsto: alimentatore acceso? mozzo e magnete fissati?"));
+      return;
+    }
+  } else {
+    gradiPerUs = par[VERSO] * par[GPU_STIMA] / 10000.0f;   // senza AS5600: valore dichiarato
   }
   bool ok = raggiungibile(par[BASSO]);
   for (uint8_t i = 0; i < nPassi; i++) ok = ok && raggiungibile(ciclo[i]);
@@ -350,28 +341,22 @@ void calibra() {
   Serial.print(F("#CAL "));
   Serial.print(lround(gradiPerUs * 1e6f));
   Serial.print(' ');
-  Serial.println(zeroRaw);
+  if (conPos) Serial.println(zeroRaw);
+  else        Serial.println(F("nan"));
 }
 
 // ------------------------------------------------------------ prova
 void avvia(int n) {
   if (!calibrato) { errore(F("prima calibrare")); return; }
   if (n < 1 || n > 99) { errore(F("fase non valida")); return; }
-  leggiVeloci();
-  leggiLenti();
-  if (flagVeloci | flagLenti) {
-    Serial.print(F("#ERR sensori non a posto, flag "));
-    Serial.println(flagVeloci | flagLenti);
-    return;
-  }
   vaiA(0);
   if (!attesa(1500)) { arresto(F("richiesto dal PC")); return; }
-  passo = errPassi = errLetture = errTemp = 0;
+  passo = errPassi = errLetture = 0;
   contatore = seq = 0;
   fase = n;
   Serial.print(F("#START "));
   Serial.println(n);
-  ultimaTemp = millis();
+  ultimoMag = millis();
   inizioUs = prossimoUs = micros();
   vaiA(ciclo[0]);
 }
@@ -379,7 +364,7 @@ void avvia(int n) {
 void cambiaPasso(uint32_t t) {
   if (t < (uint32_t)(contatore + 1) * (par[PASSO_MS] * 1000UL)) return;
   leggiVeloci();                    // posizione aggiornata anche con campionamento lento
-  if (abs((long)posC - ciclo[passo] * 100L) > par[ERR_MAX] && ++errPassi >= par[ERR_PASSI]) {
+  if (conPos && abs((long)posC - ciclo[passo] * 100L) > par[ERR_MAX] && ++errPassi >= par[ERR_PASSI]) {
     arresto(F("il servo non raggiunge la posizione"));
     return;
   }
@@ -401,18 +386,16 @@ void campiona() {
   prossimoUs += periodo;
   if ((int32_t)(micros() - prossimoUs) > 0) prossimoUs = micros();   // in ritardo: non accumulare
 
-  if (millis() - ultimaTemp >= TEMP_MS) {
-    ultimaTemp = millis();
-    leggiLenti();
+  if (millis() - ultimoMag >= MAG_MS) {
+    ultimoMag = millis();
+    leggiMagnete();
   }
   uint32_t t = micros() - (fase ? inizioUs : 0);
   leggiVeloci();
   inviaDati(t);
 
   if (!servo.attached()) return;
-  if (fase && errLetture >= ERR_LETTURE)                  arresto(F("posizione non leggibile"));
-  else if (fase && errTemp >= ERR_LETTURE)                arresto(F("termocoppia guasta per 5 s"));
-  else if (!(flagLenti & F_TC) && tempC >= par[T_MAX])    arresto(F("temperatura massima"));
+  if (fase && conPos && errLetture >= ERR_LETTURE) arresto(F("posizione non leggibile"));
 }
 
 // ------------------------------------------------------------ comandi
@@ -474,7 +457,7 @@ void esegui() {
   char* c = strtok(riga, " ");
   if (!c) return;
   if (!strcmp(c, "STOP"))    { arresto(F("richiesto dal PC")); return; }
-  if (!strcmp(c, "ID"))      { Serial.println(F("#ID BANCO-SERVO 1")); return; }
+  if (!strcmp(c, "ID"))      { Serial.println(F("#ID BANCO-SERVO 3")); return; }
   if (fase)                  { errore(F("prova in corso")); return; }
   if (!strcmp(c, "GET"))     { elenca(); return; }
   if (!strcmp(c, "CAL"))     { calibra(); return; }
@@ -494,18 +477,15 @@ void esegui() {
 void setup() {
   Serial.begin(250000);
   for (uint8_t i = 0; i < N_PAR; i++) par[i] = pgm_read_dword(&PAR[i].iniziale);
-  pinMode(PIN_TC_CS, OUTPUT);
-  digitalWrite(PIN_TC_CS, HIGH);
-  SPI.begin();
   Wire.begin();
   Wire.setClock(400000);
 #if defined(WIRE_HAS_TIMEOUT)
   Wire.setWireTimeout(3000, true);  // un disturbo sul bus non blocca la prova
 #endif
-  delay(500);                       // prima conversione del MAX31855
+  delay(50);                        // accensione dei sensori
   configuraSensori();
-  leggiLenti();
-  Serial.println(F("#ID BANCO-SERVO 1 AVVIO"));
+  leggiMagnete();
+  Serial.println(F("#ID BANCO-SERVO 3 AVVIO"));
 }
 
 void loop() {

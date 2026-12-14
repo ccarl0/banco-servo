@@ -27,7 +27,7 @@ class Seriale:
 
 class Banco(threading.Thread):
     """Eventi in self.eventi, come tuple:
-    ("pronto",) ("calibrato", gradi_per_us) ("avviata", n) ("riepilogo", riga) ("fine", n)
+    ("pronto",) ("calibrato", gradi_per_us, stimato) ("avviata", n) ("riepilogo", riga) ("fine", n)
     ("stop", motivo) ("errore", testo) ("avviso", testo) ("perso", testo)
     I campioni finiscono in self.campioni come (istante, campione), da svuotare dalla finestra."""
 
@@ -76,7 +76,7 @@ class Banco(threading.Thread):
                     resto = resto[-200:]
                     ultimi_dati = ora
                     for r in righe:
-                        self._riga(r.decode("latin-1").strip())
+                        self._riga_sicura(r.decode("latin-1").strip())
                 self._dalla_finestra()
                 if ora - ultimo_ping >= 1:
                     ultimo_ping = ora
@@ -153,6 +153,15 @@ class Banco(threading.Thread):
         except OSError as e:
             self.eventi.put(("errore", f"file della fase non chiuso bene: {e}"))
 
+    def _riga_sicura(self, r):
+        """Una riga che non si capisce non deve far cadere il collegamento."""
+        try:
+            self._riga(r)
+        except (ValueError, IndexError):
+            self.rovinate += 1
+            # un messaggio dell'Arduino rovinato: durante la prova meglio fermarsi che restare in attesa
+            self._fallito(f"messaggio non capito: {r[:60]}")
+
     def _riga(self, r):
         if r.startswith("D,"):
             self._dati(r)
@@ -180,15 +189,17 @@ class Banco(threading.Thread):
                 return
             self._atteso = None
             if r.startswith("#CAL"):
-                self.eventi.put(("calibrato", int(r.split()[1]) / 1e6))
+                p = r.split()
+                self.eventi.put(("calibrato", int(p[1]) / 1e6, p[2:] == ["nan"]))
             elif r.startswith("#START"):
                 self._seq = 0
                 self.eventi.put(("avviata", int(r.split()[1])))
             self._prossimo()
 
     def _id(self, r):
-        if r.split()[:3] != ["#ID", "BANCO-SERVO", "1"]:
-            raise OSError(f"sketch non compatibile: {r}")
+        if r.split()[:3] != ["#ID", "BANCO-SERVO", "3"]:
+            raise OSError(f"sketch non compatibile ({r}): carica sull'Arduino lo sketch BancoServo "
+                          "della stessa versione del programma")
         if not self._collegato:
             self._collegato = True
             self.eventi.put(("pronto",))

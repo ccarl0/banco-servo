@@ -1,5 +1,5 @@
 r"""Schema dei collegamenti su breadboard del banco servo. Uso: python breadboard.py  ->  collegamenti_breadboard.png
-Pin come in arduino/BancoServo/BancoServo.ino: D9 servo, A4/A5 I2C (AS5600 0x36, INA219 0x40), D10 CS, D12 SO, D13 SCK del MAX31855."""
+Pin come in arduino/BancoServo/BancoServo.ino: D9 servo, A4/A5 I2C (AS5600 0x36, INA219 0x40). La temperatura non si misura."""
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 S = 2                                   # supercampionamento
@@ -46,13 +46,12 @@ def modulo(c0, nomi, titolo, sotto, colore, alto=170):
     testo((x0 + x1) / 2, RIG['b'] - alto + 26, titolo, 26, True, 'white', 'mm'); testo((x0 + x1) / 2, RIG['b'] - alto + 54, sotto, 19, c=(235, 235, 240), a='mm')
     return x0, x1
 INA = 3; ix0, ix1 = modulo(INA, ['VCC', 'GND', 'SCL', 'SDA', 'VIN–', 'VIN+'], 'INA219', 'corrente e tensione', (60, 110, 190), 200)
-MAX = 13; mx0, mx1 = modulo(MAX, ['Vin', '3Vo', 'GND', 'DO', 'CS', 'CLK'], 'MAX31855', 'termocoppia K', (150, 40, 60), 200)
 # morsetti a vite in cima ai moduli
 def morsetto(x, y, n, t):
     for i in range(n): rett(x + i * 46, y, x + i * 46 + 40, y + 36, (40, 160, 90), (20, 90, 50), 4); punto(x + i * 46 + 20, y + 18, 9, (200, 200, 200))
     testo(x + n * 23, y - 14, t, 18, True, INK, 'mm')
 mt = RIG['b'] - 200 - 44
-morsetto(ix0 + 12, mt, 2, ''); testo(ix0 + 4, mt + 18, 'VIN+ VIN–', 18, True, INK, 'rm'); morsetto(mx0 + 30, mt, 2, '+      –')
+morsetto(ix0 + 12, mt, 2, ''); testo(ix0 + 4, mt + 18, 'VIN+ VIN–', 18, True, INK, 'rm')
 # connettore del cavo verso l'AS5600 (5 fili) e del segnale servo
 AS = 23; SV = 29
 
@@ -76,7 +75,7 @@ for i, n in enumerate(POW):
 
 # ------------------------------------------------ fili sulla breadboard (5 V e massa)
 def foro(c, r): return (col(c), RIG[r] if r in RIG else {'+': RP, '-': RM}[r])
-for c, r, k in ((INA, '+', ROSSO), (INA + 1, '-', NERO), (MAX, '+', ROSSO), (MAX + 2, '-', NERO), (AS, '+', ROSSO), (AS + 1, '-', NERO), (AS + 4, '-', NERO)):
+for c, r, k in ((INA, '+', ROSSO), (INA + 1, '-', NERO), (AS, '+', ROSSO), (AS + 1, '-', NERO), (AS + 4, '-', NERO)):
     filo([foro(c, 'e'), foro(c, r)], k, 6)
 # bus I2C: INA219 <-> AS5600, passando tra due righe di fori
 y1, y2 = (RIG['c'] + RIG['d']) / 2, (RIG['d'] + RIG['e']) / 2
@@ -84,7 +83,7 @@ filo([foro(INA + 3, 'c'), (col(INA + 3), y1), (col(AS + 2), y1), foro(AS + 2, 'c
 filo([foro(INA + 2, 'd'), (col(INA + 2), y2), (col(AS + 3), y2), foro(AS + 3, 'd')], GIALLO, 6)
 # ------------------------------------------------ Arduino -> breadboard
 corsie = iter(range(800, 960, 22))
-for n, c, k in (('SCL', INA + 2, GIALLO), ('SDA', INA + 3, VERDE), ('D13', MAX + 5, ARANCIO), ('D12', MAX + 3, VIOLA), ('D10', MAX + 4, BIANCO), ('D9', SV, (255, 150, 40))):
+for n, c, k in (('SCL', INA + 2, GIALLO), ('SDA', INA + 3, VERDE), ('D9', SV, (255, 150, 40))):
     x, y = pin[n]; L = next(corsie); filo([(x, y), (x, L), (col(c), L), foro(c, 'e')], k, 6)
 x, y = pin['5V']; filo([(x, y), (x, 1500), (860, 1500), (860, RP), foro(1, '+')], ROSSO, 7)
 x, y = pin['GND']; filo([(x, y), (x, 1480), (840, 1480), (840, RM), foro(1, '-')], NERO, 7)
@@ -133,16 +132,12 @@ filo([w3, (w3[0], 560), (2460, 560), (2460, RM), foro(30, '-')], NERO, 6); testo
 testo(1700, 228, 'potenza del servo: fili da almeno 0.5 mm²', 20, True, ROSSO, 'mm')
 testo(2060, 630, 'il + va diretto', 19, True, INK, 'lm')
 testo(2060, 654, 'al rosso della prolunga', 19, True, INK, 'lm')
-# termocoppia
-tx = mx0 + 50; ty = mt
-filo([(tx, ty + 18), (tx, ty - 70), (ix0 - 20, ty - 70), (ix0 - 20, ty - 95)], (230, 200, 0), 5); filo([(tx + 46, ty + 18), (tx + 46, ty - 55), (ix0 - 5, ty - 55), (ix0 - 5, ty - 95)], ROSSO, 5)
-testo(ix0 - 30, ty - 110, 'termocoppia K, sulla cassa del servo', 20, True, INK, 'rm')
 
 # ------------------------------------------------ titolo e note
 testo(60, 40, 'Banco servo: collegamenti su breadboard', 52, True)
 testo(60, 108, 'Arduino Uno, sketch BancoServo. In grigio scuro ciò che sta sulla breadboard; i fili spessi portano la corrente del servo.', 24, c=GRI)
 nx, ny = 1060, 1180
-note = ['Prima di dare 5 V controllare i moduli: alcuni AS5600 e MAX31855 accettano solo 3.3 V.',
+note = ['Prima di dare 5 V controllare i moduli: alcuni AS5600 accettano solo 3.3 V.',
         'Il + dell\'alimentatore non va mai su 5V o Vin dell\'Arduino: in comune c\'è solo la massa.',
         'INA219 con shunt da 0.1 Ω: fino a 3.2 A. Oltre, shunt da 0.01 Ω e valore nel programma.',
         'Condensatore sul lato alimentatore: così l\'INA219 misura anche i picchi del servo.',
