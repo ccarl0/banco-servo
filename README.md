@@ -24,8 +24,8 @@ La prova parte anche con dei sensori staccati: il diario dice quali mancano e ne
 
 In `Documenti\Banco servo` (si cambia nelle impostazioni):
 
-- **un CSV per fase**, con tutte le righe e le impostazioni usate. In Python: `pandas.read_csv(file, comment="#")`
-- **`riepilogo.csv`**, una riga per fase, da aprire con Excel italiano: velocità (tempo tra -30° e +30°), errore di centramento arrivando da sotto e da sopra, corrente media e massima, tensione minima.
+- **un CSV per fase**, con tutte le righe e le impostazioni usate. Si apre in colonne con Excel in inglese (virgola e punto decimale); le righe `#` in alto e in fondo sono scheda, impostazioni ed esito. In Python: `pandas.read_csv(file, comment="#")`
+- **`riepilogo.csv`**, una riga per fase, da aprire con Excel in inglese (un riepilogo vecchio con `;` diventa `riepilogo_vecchio_<data>.csv`): velocità (tempo tra -30° e +30°), errore di centramento arrivando da sotto e da sopra, corrente media e massima, tensione minima.
 
 `flag` è la somma di: 1 AS5600, 2 INA219, 4 corrente fuori scala, 8 magnete.
 

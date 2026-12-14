@@ -107,7 +107,7 @@ class Prove:
             self.assertAlmostEqual(riga["discesa_s_60gradi"], 60 / self.VEL, delta=0.02)
             self.assertAlmostEqual(riga["centro_da_sotto_gradi"], 0, delta=1)
             self.assertAlmostEqual(riga["coppia_kgcm"], 1.0)
-            testo = r.percorso.read_text(encoding="utf-8").splitlines()
+            testo = r.percorso.read_text(encoding="utf-8-sig").splitlines()
             self.assertEqual(sum(not x.startswith("#") for x in testo), riga["righe"] + 1)
             self.assertIn("completa", testo[-1])
         b.stop()
@@ -267,12 +267,37 @@ class Dati(unittest.TestCase):
             r = Registro(d, SCHEDA, 1, 512.5, 20)
             r.scrivi(Campione(0, 0.1, 1, 1, 45, 0, 100, 7.4, 0))
             riga = r.chiudi("completa")
-            aggiungi_riepilogo(d, riga)
+            (Path(d) / "riepilogo.csv").write_text("﻿data;servo\n1;2\n", encoding="utf-8")   # formato vecchio
+            aggiungi_riepilogo(d, {**riga, "note": "a, b"})
             aggiungi_riepilogo(d, riga)
             with open(Path(d) / "riepilogo.csv", encoding="utf-8-sig", newline="") as f:
-                righe = list(csv.DictReader(f, delimiter=";"))
+                righe = list(csv.DictReader(f))
+            vecchi = list(Path(d).glob("riepilogo_vecchio_*.csv"))
+            self.assertEqual(len(vecchi), 1)
+            self.assertEqual(vecchi[0].read_text(encoding="utf-8-sig"), "data;servo\n1;2\n")
         self.assertEqual(len(righe), 2)
-        self.assertEqual((righe[1]["carico_g"], righe[1]["tensione_V"], righe[1]["note"]), ("512,5", "7,4", "a;b"))
+        self.assertEqual((righe[0]["carico_g"], righe[0]["tensione_V"], righe[0]["note"]), ("512.5", "7.4", "a, b"))
+        self.assertEqual(righe[1]["note"], "a;b")
+
+    def test_fase_excel(self):
+        """CSV della fase per Excel in inglese: BOM, virgola, intestazione in due colonne."""
+        with tempfile.TemporaryDirectory() as d:
+            r = Registro(d, {**SCHEDA, "note": 'virgola, "virgolette" e più'}, 1, 512.5, 20, '{"a": 1, "b": 2}')
+            r.scrivi(Campione(0, 0.1, 1, 1, 45, None, 100, 7.4, 1))
+            r.chiudi("interrotta: prova, con virgola")
+            grezzo = r.percorso.read_bytes()
+            with open(r.percorso, encoding="utf-8-sig", newline="") as f:
+                righe = list(csv.reader(f))
+        self.assertTrue(grezzo.startswith(b"\xef\xbb\xbf# data,"))
+        meta = {x[0]: x[1] for x in righe if x[0].startswith("#")}
+        self.assertTrue(all(len(x) == 2 for x in righe if x[0].startswith("#")))
+        self.assertEqual(meta["# note"], 'virgola, "virgolette" e più')
+        self.assertEqual(meta["# impostazioni"], '{"a": 1, "b": 2}')
+        self.assertEqual(meta["# esito"], "interrotta: prova, con virgola")
+        self.assertEqual(meta["# righe perse"], "0")
+        dati = [x for x in righe if not x[0].startswith("#")]
+        self.assertEqual(dati[0], Registro.COLONNE.split(","))
+        self.assertEqual(dati[1], ["0.100000", "1", "512.5", "1", "45.00", "nan", "100.0", "7.400", "1"])
 
     def test_impostazioni(self):
         I.valida(copy.deepcopy(I.INIZIALI))

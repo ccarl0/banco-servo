@@ -166,17 +166,20 @@ DECIMALI = {"salita_s_60gradi": 3, "discesa_s_60gradi": 3, "centro_da_sotto_grad
 
 
 def formatta(chiave, valore):
-    """Numero con la virgola, vuoto se manca."""
+    """Numero con il punto decimale, vuoto se manca."""
     if valore is None:
         return ""
     if isinstance(valore, (int, float)):
         d = DECIMALI.get(chiave)
-        return (f"{valore:.{d}f}" if d is not None else f"{valore:g}").replace(".", ",")
+        return f"{valore:.{d}f}" if d is not None else f"{valore:g}"
     return str(valore)
 
 
 class Registro:
-    """Un file CSV per fase, scritto mentre i dati arrivano."""
+    """Un file CSV per fase, scritto mentre i dati arrivano.
+    Fatto per Excel in inglese: virgola tra le colonne, punto decimale, UTF-8 con BOM (accenti giusti).
+    Le righe di intestazione e di esito sono "# chiave,valore": in Excel due colonne, in pandas
+    si saltano con comment="#"."""
     COLONNE = "t_s,fase,carico_g,passo,cmd_gradi,pos_gradi,I_mA,V,flag"
 
     def __init__(self, cartella, scheda, fase, carico_g, raggio_mm, impostazioni_testo=""):
@@ -190,15 +193,19 @@ class Registro:
         cartella = Path(cartella)
         cartella.mkdir(parents=True, exist_ok=True)
         self.percorso = cartella / nome
-        self._f = open(self.percorso, "x", encoding="utf-8", newline="\n")
-        self._f.write(f"# data: {self.ora:%Y-%m-%d %H:%M:%S}\n")
+        self._f = open(self.percorso, "x", encoding="utf-8-sig", newline="")
+        self._meta("data", f"{self.ora:%Y-%m-%d %H:%M:%S}")
         for k, v in scheda.items():
-            self._f.write(f"# {k}: {' '.join(str(v).split())}\n")
+            self._meta(k, v)
         if impostazioni_testo:
-            self._f.write(f"# impostazioni: {impostazioni_testo}\n")
+            self._meta("impostazioni", impostazioni_testo)
         self._f.write(self.COLONNE + "\n")
         self._f.flush()
         self._salvato = time.monotonic()
+
+    def _meta(self, chiave, valore):
+        """Riga "# chiave,valore", tra virgolette se il valore contiene virgole o virgolette."""
+        csv.writer(self._f, lineterminator="\n").writerow([f"# {chiave}", " ".join(str(valore).split())])
 
     def scrivi(self, c):
         n = lambda v, d: "nan" if v is None else f"{v:.{d}f}"
@@ -216,7 +223,8 @@ class Registro:
 
     def chiudi(self, esito):
         """esito: "completa" oppure il motivo dell'interruzione. Restituisce la riga di riepilogo."""
-        self._f.write(f"# esito: {esito}; righe perse: {self.perse}\n")
+        self._meta("righe perse", self.perse)
+        self._meta("esito", esito)
         self._f.close()
         s = self.scheda
         return {
@@ -230,11 +238,18 @@ class Registro:
 
 
 def aggiungi_riepilogo(cartella, riga):
-    """Tabella unica, apribile con Excel italiano. PermissionError se e' aperta in Excel."""
+    """Tabella unica per Excel in inglese: virgola e punto decimale. PermissionError se e' aperta in Excel.
+    Un riepilogo del formato vecchio (con ;) viene rinominato e se ne comincia uno nuovo."""
     file = Path(cartella) / "riepilogo.csv"
     nuovo = not file.exists() or file.stat().st_size == 0
+    if not nuovo:
+        with open(file, encoding="utf-8-sig") as f:
+            vecchio = ";" in f.readline()
+        if vecchio:
+            file.rename(file.with_name(f"riepilogo_vecchio_{datetime.now():%Y%m%d-%H%M%S}.csv"))
+            nuovo = True
     with open(file, "a", encoding="utf-8-sig" if nuovo else "utf-8", newline="") as f:
-        w = csv.writer(f, delimiter=";")
+        w = csv.writer(f)
         if nuovo:
             w.writerow(riga)
         w.writerow(formatta(k, v) for k, v in riga.items())
