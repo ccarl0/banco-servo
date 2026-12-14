@@ -170,7 +170,7 @@ for i, t in enumerate(PASSI): testo(tx, 576 + i * 34, f'{i + 1}. ' + t, 21)
 testo(tx, 870, 'Da sapere', 30, True)
 NOTE = ['La corrente del servo segue i fili grossi: morsetto, condensatore, INA219, servo.', 'Il – del servo si unisce al GND dell\'Arduino in un solo punto, sulla barra.',
         'Controllare che i moduli accettino 5 V: alcuni AS5600 e MAX31855 vanno solo a 3.3 V.', 'I moduli stanno con il corpo verso i pin analogici: l\'ordine dei piedini va letto sul modulo.',
-        'Sul modulo AS5600 collegare DIR a GND con un filo corto.', 'Strip e shunt INA219 reggono circa 3 A: va bene per questi servo.', 'Posizioni dei pin Arduino indicative: seguire le scritte della shield.']
+        'Sul modulo AS5600: DIR a GND con un filo corto; OUT e GPO restano scollegati.', 'Strip e shunt INA219 reggono circa 3 A: va bene per questi servo.', 'Posizioni dei pin Arduino indicative: seguire le scritte della shield.']
 for i, t in enumerate(NOTE): testo(tx, 916 + i * 34, '• ' + t, 21)
 e = verifica(); assert not e, e
 out = Path(__file__).with_name('shield_millefori.png'); im.resize((W, H), Image.LANCZOS).save(out); print(out, '- collegamenti verificati')

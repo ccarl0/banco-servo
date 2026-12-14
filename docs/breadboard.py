@@ -96,7 +96,7 @@ rett(ax, ay, ax + 230, ay + 160, (235, 240, 248), (60, 70, 90), 10)
 rett(ax + 175, ay + 20, ax + 205, ay + 50, (30, 30, 30), (30, 30, 30), 3); testo(ax + 95, ay + 30, 'AS5600', 26, True, INK, 'mm'); testo(ax + 95, ay + 58, 'sul supporto del banco', 18, c=GRI, a='mm')
 for i, (n, k) in enumerate((('VCC', ROSSO), ('GND', NERO), ('SDA', VERDE), ('SCL', GIALLO), ('DIR', NERO))):
     x = ax + 35 + i * 40; testo(x, ay + 135, n, 15, True, INK, 'mm'); filo([(x, ay + 158), (x, 500), (col(AS + i), 500), foro(AS + i, 'a')], k, 6)
-testo(ax - 10, ay + 80, 'DIR a GND:', 19, c=GRI, a='rm'); testo(ax - 10, ay + 104, 'verso fisso', 19, c=GRI, a='rm')
+testo(ax - 10, ay + 56, 'DIR a GND: verso fisso', 19, c=GRI, a='rm'); testo(ax - 10, ay + 82, 'OUT e GPO: scollegati', 19, True, INK, 'rm'); testo(ax - 10, ay + 106, 'GPO non va a GND', 19, c=GRI, a='rm')
 
 # ------------------------------------------------ alimentatore, condensatore, morsettiera, servo
 px, py = 2030, 60
